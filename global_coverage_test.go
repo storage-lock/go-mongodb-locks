@@ -3,6 +3,7 @@ package mongodb_locks
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -17,9 +18,17 @@ import (
 // newMongoStorage 指向 mongodb_storage.NewMongoStorage 的包级注入点声明在被测包内，
 // 此处仅使用；注入变量定义在 global_client.go / global_uri.go 中。
 
+// testMongoURI 返回本机可用的 mongo 连接串。
+//
+// 优先读 STORAGE_LOCK_MONGO_URI（CI 上的 mongo 带账号口令，写死在代码里会
+// 让本机无认证实例与 CI 只能二选一）；未配置时退回无认证的 127.0.0.1:27017。
+// 探测只看连通性，不认识认证失败：CI 上靠环境变量给全量连接串。
 func testMongoURI(t *testing.T) string {
 	t.Helper()
-	uri := "mongodb://127.0.0.1:27017"
+	uri := os.Getenv("STORAGE_LOCK_MONGO_URI")
+	if uri == "" {
+		uri = "mongodb://127.0.0.1:27017"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
@@ -28,7 +37,8 @@ func testMongoURI(t *testing.T) string {
 	}
 	defer client.Disconnect(ctx)
 	if err := client.Ping(ctx, readpref.Primary()); err != nil {
-		t.Skipf("本机 mongo 不可用，跳过: %v", err)
+		t.Logf("mongo 不可达（%v），跳过: %v", uri, err)
+		t.SkipNow()
 	}
 	return uri
 }
@@ -77,12 +87,12 @@ func TestMongoLockByClient_Errors(t *testing.T) {
 	}
 	defer func() { newMongoStorageByClient = old }()
 
-	testMongoURI(t)
+	uri := testMongoURI(t)
 	ctx := context.Background()
 	// 用独立 client 避免缓存污染
 	ctx2, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	boomClient, err := mongo.Connect(ctx2, options.Client().ApplyURI("mongodb://127.0.0.1:27017"))
+	boomClient, err := mongo.Connect(ctx2, options.Client().ApplyURI(uri))
 	assert.Nil(t, err)
 	defer boomClient.Disconnect(context.Background())
 
@@ -128,7 +138,8 @@ func TestMongoLockByUri_InjectError(t *testing.T) {
 	defer func() { newMongoStorageByURI = old }()
 
 	ctx := context.Background()
-	uri := "mongodb://127.0.0.1:27017-inject-error"
+	// 由可用 uri 派生一个"能连上去、但构造被桩函数拦下"的入口（真正的失败来自注入）。
+	uri := testMongoURI(t) + "/inject-error"
 	_, err := GetMongoLockFactoryByUri(ctx, uri)
 	assert.NotNil(t, err)
 	_, err = NewMongoLockByUri(ctx, uri, "x")
