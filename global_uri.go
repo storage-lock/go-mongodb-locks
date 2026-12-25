@@ -33,6 +33,9 @@ func NewMongoLockByUriWithOptions(ctx context.Context, uri string, options *stor
 func GetMongoLockFactoryByUri(ctx context.Context, uri string) (*storage_lock_factory.StorageLockFactory[*mongo.Client], error) {
 	return uriStorageLockFactoryBeanFactory.GetOrInit(ctx, uri, func(ctx context.Context) (*storage_lock_factory.StorageLockFactory[*mongo.Client], error) {
 		options := mongodb_storage.NewMongoStorageOptionsWithURI(uri)
+		if tp := currentTimeProvider(); tp != nil {
+			options.SetTimeProvider(tp)
+		}
 		storage, err := newMongoStorageByURI(ctx, options)
 		if err != nil {
 			return nil, err
@@ -40,4 +43,35 @@ func GetMongoLockFactoryByUri(ctx context.Context, uri string) (*storage_lock_fa
 		factory := storage_lock_factory.NewStorageLockFactory(storage, options.ConnectionManager)
 		return factory, nil
 	})
+}
+
+// GetMongoLockFactoryByUriWithStorageOptions 与 GetMongoLockFactoryByUri 相同，
+// 可额外指定底层 MongoStorage 的可选参数（TimeProvider、数据库名、集合名等）。
+//
+// 注意：工厂按 URI 单例缓存，第一次初始化后这些参数不再生效；
+// 想换时间源/表名请先 ShutdownAllFactories 再重建。
+func GetMongoLockFactoryByUriWithStorageOptions(ctx context.Context, uri string, options *mongodb_storage.MongoStorageOptions) (*storage_lock_factory.StorageLockFactory[*mongo.Client], error) {
+	if options == nil {
+		options = mongodb_storage.NewMongoStorageOptions()
+	}
+	return uriStorageLockFactoryBeanFactory.GetOrInit(ctx, uri, func(ctx context.Context) (*storage_lock_factory.StorageLockFactory[*mongo.Client], error) {
+		options.SetConnectionManager(mongodb_storage.NewMongoConnectionManagerFromURI(uri))
+		storage, err := newMongoStorageByURI(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		return storage_lock_factory.NewStorageLockFactory[*mongo.Client](storage, options.ConnectionManager), nil
+	})
+}
+
+// NewMongoLockByUriWithStorageOptions 从 URI + 底层存储选项 + 锁选项创建锁。
+func NewMongoLockByUriWithStorageOptions(ctx context.Context, uri string, lockId string, storageOptions *mongodb_storage.MongoStorageOptions, options *storage_lock.StorageLockOptions) (*storage_lock.StorageLock, error) {
+	factory, err := GetMongoLockFactoryByUriWithStorageOptions(ctx, uri, storageOptions)
+	if err != nil {
+		return nil, err
+	}
+	if options == nil {
+		return factory.CreateLock(lockId)
+	}
+	return factory.CreateLockWithOptions(options)
 }
