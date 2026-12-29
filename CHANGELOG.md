@@ -10,6 +10,11 @@ _发布日期：2026-10-12_
 
 - build: 依赖改为已发布版本，移除本地 replace
 
-## Unreleased
+## v0.1.3
+_发布日期：2026-12-30_
 
-- build: 升级依赖到 go-storage/go-storage-lock v0.1.0
+### 测试
+
+- 临时探针 zz_* 转正为正式回归测试
+- mongo 连接串优先读 STORAGE_LOCK_MONGO_URI，修复带认证 CI 失败
+
